@@ -7,7 +7,8 @@
     "start": "node dist/index.js",
     "dev": "nodemon -L --watch \"src/**/*.ts\" --exec ts-node src/index.ts",
     "build": "tsc",
-    "test": "tsc && node --test tests/*.test.js"
+    "test": "tsc && node --test tests/*.test.js",
+    "test:e2e": "tsc && node --test tests/integration/api.test.js"
   },
   "keywords": [],
   "author": "",
@@ -31,6 +32,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/mongoose": "^5.11.96",
     "@types/node": "^25.3.0",
+    "mongodb-memory-server": "^11.4.0",
     "nodemon": "^3.1.14",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"
