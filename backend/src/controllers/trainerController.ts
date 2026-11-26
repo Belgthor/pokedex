@@ -2,15 +2,23 @@ import { Request, Response } from 'express';
 import Trainer from '../models/Trainer';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { randomUUID } from 'crypto';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your_access_token_secret';
 const REFRESH_TOKEN_SECRET = process.env.REFRESH_TOKEN_SECRET || 'your_refresh_token_secret';
 const REFRESH_TOKEN_DAYS = 30;
 const MAX_DEVICES = 10;
 
-const generateTokens = (trainerId: string, role: string) => {
+export const generateTokens = (trainerId: string, role: string) => {
     const accessToken = jwt.sign({ id: trainerId, role }, JWT_SECRET, { expiresIn: '15m' });
-    const refreshToken = jwt.sign({ id: trainerId }, REFRESH_TOKEN_SECRET, { expiresIn: `${REFRESH_TOKEN_DAYS}d` });
+    // A unique jti keeps every issued refresh token distinct. Without it, two refreshes landing in
+    // the same second produced a byte-identical JWT (same payload, same second-resolution iat,
+    // same signature), so the stored token was "rotated" to itself and the previous token kept
+    // working — which defeats the reuse detection that rotation is there to provide.
+    const refreshToken = jwt.sign({ id: trainerId }, REFRESH_TOKEN_SECRET, {
+        expiresIn: `${REFRESH_TOKEN_DAYS}d`,
+        jwtid: randomUUID(),
+    });
     return { accessToken, refreshToken };
 };
 
