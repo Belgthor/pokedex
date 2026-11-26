@@ -1,0 +1,138 @@
+<div class="sticky-top-2 border-bottom">
+    <div class="bg-info py-1 px-2">
+        <div class="text-truncate fw-bold"><i class="fa-solid fa-right-left text-primary"></i><span> Trade</span>
+        </div>
+    </div>
+    <div class="container-fluid px-1 px-md-2 bg-white">
+        <div class="d-flex flex-column flex-md-row justify-content-between align-items-center gap-2 gap-md-3">
+            <div class="d-flex align-items-center justify-content-between w-100 w-md-auto gap-2">
+                <div class="btn-group btn-group-sm rounded-0 shadow-sm"
+                    style="transform: scale(0.9); transform-origin: right;">
+                    <button class="btn btn-outline-primary px-2" [class.active]="selectedStat() === 'hundo'"
+                        (click)="selectedStat.set('hundo')">Hundo</button>
+                    <button class="btn btn-outline-primary px-2" [class.active]="selectedStat() === 'shiny'"
+                        (click)="selectedStat.set('shiny')">Shiny</button>
+                    <button class="btn btn-outline-primary px-2" [class.active]="selectedStat() === 'lucky'"
+                        (click)="selectedStat.set('lucky')">Lucky</button>
+                    <button class="btn btn-outline-primary px-2" [class.active]="selectedStat() === 'xxl'"
+                        (click)="selectedStat.set('xxl')">XXL</button>
+                    <button class="btn btn-outline-primary px-2" [class.active]="selectedStat() === 'xxs'"
+                        (click)="selectedStat.set('xxs')">XXS</button>
+                    <button class="btn btn-outline-primary px-2" [class.active]="selectedStat() === 'perfect'"
+                        (click)="selectedStat.set('perfect')">Perf</button>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 w-100 w-md-auto align-items-center">
+                <!-- Gender Filter (Hundo only) -->
+                <div *ngIf="selectedStat() === 'hundo'"
+                    class="btn-group btn-group-sm rounded-0 shadow-sm me-1" role="group">
+                    <input type="radio" class="btn-check" name="genderFilter" id="gender-male" autocomplete="off"
+                        [checked]="selectedGender() === 'male'"
+                        (change)="selectedGender.set('male')">
+                    <label class="btn btn-outline-secondary py-1 px-3" for="gender-male">
+                        <i class="fa-solid fa-mars"></i>
+                    </label>
+                    <input type="radio" class="btn-check" name="genderFilter" id="gender-female" autocomplete="off"
+                        [checked]="selectedGender() === 'female'"
+                        (change)="selectedGender.set('female')">
+                    <label class="btn btn-outline-secondary py-1 px-3" for="gender-female">
+                        <i class="fa-solid fa-venus"></i>
+                    </label>
+                </div>
+
+                <!-- Region Filter -->
+                <select class="form-select form-select-sm rounded-0 shadow-sm border-0 bg-light px-3"
+                    style="width: auto; min-width: 150px;" (change)="selectedRegion.set($any($event.target).value)">
+                    <option value="all">🌏 All Regions</option>
+                    <option value="filtered">🔍 Filtered</option>
+                    <option value="alola">Alola</option>
+                    <option value="galar">Galar</option>
+                    <option value="hisui">Hisui</option>
+                    <option value="paldea">Paldea</option>
+                </select>
+
+                <button class="btn btn-primary btn-sm rounded-0 px-3 py-1 shadow-sm flex-grow-1 flex-md-grow-0"
+                    (click)="copyCommon()" [disabled]="commonPokemon().length === 0">
+                    <i class="fa-solid fa-copy me-2"></i>Copy ({{commonPokemon().length}})
+                </button>
+
+                <!-- Exclusion Suffixes Dropdown (Hundo Only) -->
+                <div class="dropdown" *ngIf="selectedStat() === 'hundo'">
+                    <button class="btn btn-outline-secondary btn-sm rounded-0 px-3 py-1 shadow-sm dropdown-toggle" 
+                        type="button" data-bs-toggle="dropdown" aria-expanded="false" data-bs-auto-close="outside">
+                        <i class="fa-solid fa-filter-circle-xmark me-1"></i> Exclusions
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end shadow border-0 py-2" style="min-width: 200px;">
+                        <li class="px-3 py-1 small text-muted fw-bold text-uppercase letter-spacing-1 border-bottom mb-1">Toggle Exclusions</li>
+                        <li *ngFor="let tag of ['LEGENDARY', 'ULTRABEAST', 'DYNAMAX', 'GIGANTAMAX', 'XXL', 'XXS', 'SHINY', 'BACKGROUND']">
+                            <label class="dropdown-item d-flex align-items-center gap-2 cursor-pointer py-2">
+                                <input type="checkbox" class="form-check-input mt-0" 
+                                    [checked]="enabledExclusions().includes(tag)"
+                                    (change)="toggleExclusion(tag)">
+                                <span [class.text-primary]="enabledExclusions().includes(tag)" [class.fw-bold]="enabledExclusions().includes(tag)">
+                                    Exclude {{ tag }}
+                                </span>
+                            </label>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-3 d-flex align-items-center gap-2">
+            <div class="small text-muted fw-bold text-uppercase letter-spacing-1 text-nowrap">Trainer to Trade</div>
+            <select class="form-select form-select-sm rounded-0 shadow-sm border-0 bg-light"
+                style="width: auto; min-width: 180px;"
+                [ngModel]="selectedTrainer()"
+                (ngModelChange)="setTargetTrainer($event)">
+                <option value="">— Select Trainer —</option>
+                <option *ngFor="let t of filteredTrainers(); trackBy: trackByTrainerName" [value]="t.name">{{ t.name }}</option>
+            </select>
+        </div>
+
+        <div class="mt-2 pb-3">
+            <div class="small text-muted fw-bold mb-1 text-uppercase letter-spacing-1">Excluded Trainers (If they
+                need)</div>
+            <div class="d-flex flex-wrap gap-2">
+                <div *ngFor="let t of filteredTrainers(); trackBy: trackByTrainerName"
+                    class="trainer-pill badge rounded-pill border px-3 py-2 cursor-pointer transition-all"
+                    [class.bg-danger]="excludedTrainers().includes(t.name)"
+                    [class.text-white]="excludedTrainers().includes(t.name)"
+                    [class.bg-light]="!excludedTrainers().includes(t.name)"
+                    [class.text-muted]="!excludedTrainers().includes(t.name)"
+                    [class.opacity-50]="selectedTrainer() === t.name" (click)="toggleExcludedTrainer(t.name)">
+                    <i class="fa-solid" [class.fa-ban]="excludedTrainers().includes(t.name)"
+                        [class.fa-circle]="!excludedTrainers().includes(t.name)"></i>
+                    {{ t.name }}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="container-fluid px-2">
+    <div *ngIf="!selectedTrainer()" class="text-center py-5">
+        <div class="display-1 text-muted opacity-25 mb-4">
+            <i class="fa-solid fa-handshake"></i>
+        </div>
+        <h5 class="text-muted">Select the trainer to start trading</h5>
+    </div>
+
+    <div *ngIf="selectedTrainer() && commonPokemon().length === 0"
+        class="text-center py-5">
+        <h5 class="text-muted">No unique needs found for selected criteria.</h5>
+    </div>
+
+    <div class="trainer-grid" *ngIf="commonPokemon().length > 0">
+        <div *ngFor="let p of commonPokemon(); trackBy: trackByDex" class="pokemon-mini-card text-center position-relative p-1">
+            <img [src]="'assets/pokemon/' + (selectedStat() === 'shiny' ? p.imageShiny : p.image)"
+                class="img-fluid w-100" loading="lazy">
+            <div class="fw-bold small w-100 text-truncate">{{ p.name }}</div>
+            <div class="text-muted small w-100">#{{ p.dex }}</div>
+            <div class="text-primary extra-small fw-bold" *ngIf="p.formName || p.costumeName">
+                {{ p.costumeName || p.formName }}
+            </div>
+        </div>
+    </div>
+</div>

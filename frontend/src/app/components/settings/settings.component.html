@@ -1,0 +1,84 @@
+<div class="container settings-container">
+    <div class="card shadow-lg border-0 rounded-4 overflow-hidden mb-4">
+        <div class="card-header bg-info text-white py-3 d-flex justify-content-between align-items-center">
+            <h4 class="mb-0 fw-bold"><i class="fa-solid fa-gear me-2"></i>Account Settings</h4>
+            <button class="btn btn-sm btn-light rounded-pill px-3" (click)="cancel()">
+                <i class="fa-solid fa-arrow-left me-1"></i>Back
+            </button>
+        </div>
+        <div class="card-body p-4">
+            <div class="row g-4">
+                <!-- Change Password Section -->
+                <div class="col-12 col-md-6 border-end-md">
+                    <h5 class="text-primary mb-4"><i class="fa-solid fa-key me-2"></i>Change Password</h5>
+                    <form (ngSubmit)="changePassword()">
+                        <div class="mb-3">
+                            <label class="form-label fw-bold small text-muted text-uppercase letter-spacing-1">Current Password</label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-light border-0"><i class="fa-solid fa-lock text-muted"></i></span>
+                                <input type="password" class="form-control border-0 bg-light" 
+                                    [(ngModel)]="oldPassword" name="oldPassword" required>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-bold small text-muted text-uppercase letter-spacing-1">New Password</label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-light border-0"><i class="fa-solid fa-key text-muted"></i></span>
+                                <input type="password" class="form-control border-0 bg-light" 
+                                    [(ngModel)]="newPassword" name="newPassword" required>
+                            </div>
+                        </div>
+
+                        <div class="mb-4">
+                            <label class="form-label fw-bold small text-muted text-uppercase letter-spacing-1">Confirm New Password</label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-light border-0"><i class="fa-solid fa-check-double text-muted"></i></span>
+                                <input type="password" class="form-control border-0 bg-light" 
+                                    [(ngModel)]="confirmPassword" name="confirmPassword" required>
+                            </div>
+                        </div>
+
+                        <div class="d-grid">
+                            <button type="submit" class="btn btn-primary rounded-pill py-2 shadow-sm" [disabled]="isLoading()">
+                                <span *ngIf="isLoading()" class="spinner-border spinner-border-sm me-2"></span>
+                                <i *ngIf="!isLoading()" class="fa-solid fa-save me-2"></i>Save New Password
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Exclude Trainers Section -->
+                <div class="col-12 col-md-6">
+                    <h5 class="text-primary mb-2"><i class="fa-solid fa-user-slash me-2"></i>Exclude Trainers</h5>
+                    <p class="text-muted small mb-4">Select trainers you want to hide from all views. This setting is private to your account.</p>
+                    
+                    <div class="trainer-list-scroll mb-4" style="max-height: 250px; overflow-y: auto;">
+                        <div *ngFor="let trainer of allTrainers()" class="form-check p-3 mb-2 rounded border trainer-item d-flex align-items-center">
+                            <input class="form-check-input ms-0 me-3" type="checkbox" 
+                                [id]="'trainer-' + trainer._id" 
+                                [checked]="isExcluded(trainer.name)"
+                                (change)="toggleExclusion(trainer.name)">
+                            <label class="form-check-label flex-grow-1 cursor-pointer" [for]="'trainer-' + trainer._id">
+                                <span class="fw-bold">{{ trainer.name }}</span>
+                                <span class="badge bg-light text-muted float-end">{{ trainer.role }}</span>
+                            </label>
+                        </div>
+                        <div *ngIf="allTrainers().length === 0" class="text-center py-4 text-muted">
+                            <i class="fa-solid fa-users mb-2 d-block fa-2x opacity-25"></i>
+                            No other trainers found.
+                        </div>
+                    </div>
+
+                    <div class="d-grid">
+                        <button type="button" class="btn btn-info text-white rounded-pill py-2 shadow-sm" 
+                            (click)="saveSettings()" [disabled]="isSettingsLoading()">
+                            <span *ngIf="isSettingsLoading()" class="spinner-border spinner-border-sm me-2"></span>
+                            <i *ngIf="!isSettingsLoading()" class="fa-solid fa-check-circle me-2"></i>Update Exclusions
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
