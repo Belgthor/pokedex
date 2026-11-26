@@ -8,6 +8,7 @@ export interface AuthRequest extends Request {
     user?: {
         id: string;
         role: string;
+        name: string;
     };
 }
 
@@ -32,7 +33,9 @@ export const authMiddleware = async (req: AuthRequest, res: Response, next: Next
             return res.status(401).json({ message: 'Session expired or logged out' });
         }
 
-        req.user = decoded;
+        // Use the stored values rather than the token payload, so a role change takes effect
+        // immediately instead of when the current access token expires.
+        req.user = { id: trainer._id.toString(), role: trainer.role, name: trainer.name };
         next();
     } catch (err: any) {
         console.warn(`[Auth] Access Token failed for ${req.path}: ${err.message}`);

@@ -22,12 +22,16 @@ const expiresInDays = (days: number): Date => {
 
 export const registerTrainer = async (req: Request, res: Response) => {
     try {
-        const { name, password, role } = req.body;
+        const { name, password } = req.body;
+        if (!name || !password) return res.status(400).json({ message: 'name and password are required' });
+
         const existingTrainer = await Trainer.findOne({ name });
         if (existingTrainer) return res.status(400).json({ message: 'Trainer already exists' });
 
         const hashedPassword = await bcrypt.hash(password, 10);
-        const trainer = new Trainer({ name, password: hashedPassword, role });
+        // Role is never taken from the request: self-registration always creates a plain trainer.
+        // Staff accounts are promoted server-side (database or a future admin-only route).
+        const trainer = new Trainer({ name, password: hashedPassword, role: 'trainer' });
         await trainer.save();
 
         res.status(201).json({ message: 'Trainer registered successfully' });

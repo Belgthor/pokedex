@@ -9,7 +9,10 @@ router.get('/grouped', pokemonController.getGroupedPokemon);
 router.get('/:id', pokemonController.getPokemonById);
 
 // Protected routes
-router.post('/', authMiddleware, pokemonController.createPokemon);
+// Creating a dex entry writes data that belongs to nobody, so it stays a staff action — the same
+// rule the client applies in canEdit(). Otherwise any trainer could add records carrying other
+// trainers' collection statuses.
+router.post('/', authMiddleware, roleMiddleware(['admin', 'moderator']), pokemonController.createPokemon);
 router.put('/:id', authMiddleware, pokemonController.updatePokemon);
 router.delete('/:id', authMiddleware, roleMiddleware(['admin']), pokemonController.deletePokemon);
 

@@ -1,5 +1,82 @@
 import { Request, Response } from 'express';
 import Pokemon from '../models/Pokemon';
+import type { AuthRequest } from '../middleware/authMiddleware';
+
+/** Roles allowed to edit any Pokemon document. */
+const STAFF_ROLES = ['admin', 'moderator'];
+
+/** Trainer sub-document flags a trainer may toggle on their own entry. */
+const TRAINER_FLAG_FIELDS = [
+    'shiny', 'perfect', 'lucky', 'xxl', 'xxs', 'mega', 'dmax', 'gmax',
+    'shadow', 'purified', 'maleHundo', 'femaleHundo', 'unknownHundo', 'costume',
+] as const;
+
+/** Top-level fields a client may echo back unchanged without failing the ownership check. */
+const NON_EDITABLE_FIELDS = new Set(['_id', 'id', 'trainer', '__v', 'createdAt', 'updatedAt']);
+
+const normalise = (value: unknown) => (value instanceof Date ? value.toISOString() : value ?? null);
+
+const sameValue = (a: unknown, b: unknown) =>
+    JSON.stringify(normalise(a)) === JSON.stringify(normalise(b));
+
+const sameTrainerEntry = (a: any, b: any) =>
+    TRAINER_FLAG_FIELDS.every(field => sameValue(a?.[field], b?.[field]));
+
+/**
+ * Builds the update document for a non-staff trainer.
+ *
+ * Staff may rewrite the whole document. Everyone else may only toggle the flags on their own
+ * trainer entry: any other changed field, or a changed entry belonging to someone else, is
+ * rejected instead of being silently dropped. The stored document wins for every other field,
+ * so a forged request body cannot touch data the caller does not own.
+ */
+export const buildOwnedUpdate = (
+    stored: any,
+    body: any,
+    user: { name: string }
+): { update: any } | { error: string } => {
+    const changedFields = Object.keys(body).filter(
+        key => !NON_EDITABLE_FIELDS.has(key) && !sameValue(body[key], stored[key])
+    );
+    if (changedFields.length > 0) {
+        return { error: `You can only change your own collection status (rejected: ${changedFields.join(', ')})` };
+    }
+
+    if (!Array.isArray(body.trainer)) {
+        return { error: 'trainer is required' };
+    }
+
+    const isOwn = (name: unknown) =>
+        typeof name === 'string' && name.toLowerCase() === user.name.toLowerCase();
+
+    const ownEntry = body.trainer.find((entry: any) => isOwn(entry?.name));
+    if (!ownEntry) {
+        return { error: 'You can only change your own collection status' };
+    }
+
+    const changesAnotherTrainer = body.trainer.some((entry: any) => {
+        if (typeof entry?.name !== 'string' || isOwn(entry.name)) return false;
+        const current = (stored.trainer ?? []).find(
+            (s: any) => typeof s?.name === 'string' && s.name.toLowerCase() === entry.name.toLowerCase()
+        );
+        return !sameTrainerEntry(entry, current);
+    });
+    if (changesAnotherTrainer) {
+        return { error: "You cannot change another trainer's collection status" };
+    }
+
+    const storedEntry = (stored.trainer ?? []).find((s: any) => isOwn(s?.name));
+    const patch: any = {};
+    for (const field of TRAINER_FLAG_FIELDS) {
+        if (typeof ownEntry[field] === 'boolean') patch[field] = ownEntry[field];
+    }
+    const mergedEntry = { ...(storedEntry ?? {}), name: storedEntry?.name ?? user.name, ...patch };
+
+    const trainers = (stored.trainer ?? []).map((s: any) => (isOwn(s?.name) ? mergedEntry : s));
+    if (!storedEntry) trainers.push(mergedEntry);
+
+    return { update: { trainer: trainers } };
+};
 
 export const getAllPokemon = async (req: Request, res: Response) => {
     try {
@@ -159,9 +236,22 @@ export const createPokemon = async (req: Request, res: Response) => {
     }
 };
 
-export const updatePokemon = async (req: Request, res: Response) => {
+export const updatePokemon = async (req: AuthRequest, res: Response) => {
     try {
-        const updatedPokemon = await Pokemon.findByIdAndUpdate(req.params.id, req.body, { returnDocument: 'after' });
+        const user = req.user;
+        if (!user) return res.status(401).json({ message: 'Access Token required' });
+
+        const existing = await Pokemon.findById(req.params.id);
+        if (!existing) return res.status(404).json({ message: 'Pokemon not found' });
+
+        let update: any = req.body;
+        if (!STAFF_ROLES.includes(user.role)) {
+            const result = buildOwnedUpdate(existing.toObject(), req.body, user);
+            if ('error' in result) return res.status(403).json({ message: result.error });
+            update = result.update;
+        }
+
+        const updatedPokemon = await Pokemon.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after' });
         if (!updatedPokemon) return res.status(404).json({ message: 'Pokemon not found' });
 
         // Emit real-time event
