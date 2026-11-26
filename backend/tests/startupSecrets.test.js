@@ -23,8 +23,6 @@ const cleanEnv = () => {
     const env = { ...process.env };
     delete env.JWT_SECRET;
     delete env.REFRESH_TOKEN_SECRET;
-    delete env.MONGODB_URI;
-    delete env.PORT;
     return env;
 };
 

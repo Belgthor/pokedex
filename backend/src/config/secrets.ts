@@ -1,28 +1,16 @@
 /**
  * Signing-secret validation.
  *
- * The token secrets used to fall back to publicly known strings when the environment variable was
- * missing, which meant a deployment with a forgotten `.env` signed tokens anyone could forge. The
- * fallbacks are gone: the server now refuses to start unless both secrets are present, long enough,
- * not placeholders, and different from each other.
+ * The secrets used to fall back to publicly known strings when the environment variable was
+ * missing, so a deployment with a forgotten `.env` signed tokens anyone could forge. The server now
+ * refuses to start unless both are present, long enough, not placeholders, and different.
  *
- * Resolved lazily (and cached) rather than at import time, so the server can report a single clear
- * startup error and so tests can set the variables before the first use.
+ * Validated on demand rather than at import time, so startup can report one clear error.
  */
-export interface JwtSecrets {
-    /** Signs short-lived access tokens. */
-    access: string;
-    /** Signs refresh tokens, so it must never be interchangeable with the access secret. */
-    refresh: string;
-}
-
-/** Below this, a secret is not worth calling secret. 32 chars ~ 128 bits of well-chosen randomness. */
 const MIN_SECRET_LENGTH = 32;
 
 /** Fragments left behind by templates and docs; a secret containing one was never replaced. */
 const PLACEHOLDER_MARKERS = ['change_this', 'change-me', 'changeme', 'your_', 'replace-with', 'placeholder'];
-
-let cached: JwtSecrets | null = null;
 
 const readSecret = (name: 'JWT_SECRET' | 'REFRESH_TOKEN_SECRET'): string => {
     const value = process.env[name]?.trim();
@@ -49,10 +37,8 @@ const readSecret = (name: 'JWT_SECRET' | 'REFRESH_TOKEN_SECRET'): string => {
     return value;
 };
 
-/** Returns the validated secrets, throwing with an actionable message if either is unusable. */
-export function getJwtSecrets(): JwtSecrets {
-    if (cached) return cached;
-
+/** Returns the validated secrets, throwing an actionable error if either is unusable. */
+export function getJwtSecrets(): { access: string; refresh: string } {
     const access = readSecret('JWT_SECRET');
     const refresh = readSecret('REFRESH_TOKEN_SECRET');
 
@@ -62,6 +48,5 @@ export function getJwtSecrets(): JwtSecrets {
         );
     }
 
-    cached = { access, refresh };
-    return cached;
+    return { access, refresh };
 }
