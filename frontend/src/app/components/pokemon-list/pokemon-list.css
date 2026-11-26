@@ -1,0 +1,113 @@
+/* Hundo Button Group Styling */
+.btn-group-xs>.btn,
+.btn-xs {
+    padding: 0.1rem 0.4rem;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    border-radius: 0.2rem;
+}
+
+.trainer-status-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+    flex: 0 1 auto;
+    margin-bottom: 0.25rem;
+}
+
+.trainer-name-label {
+    font-size: 0.65rem;
+    color: #6c757d;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pokemon-card {
+    transition: transform 0.2s;
+}
+
+.pokemon-img-large {
+    max-height: 120px;
+    object-fit: contain;
+}
+
+/* Adjustments for tight 4-per-row grid */
+.row-cols-4 .pokemon-img-large,
+.row-cols-5 .pokemon-img-large,
+.row-cols-6 .pokemon-img-large,
+.row-cols-8 .pokemon-img-large {
+    max-height: 60px;
+}
+
+.row-cols-4 .card-body,
+.row-cols-5 .card-body,
+.row-cols-6 .card-body,
+.row-cols-8 .card-body {
+    padding: 0.25rem !important;
+}
+
+.row-cols-4 .card-title,
+.row-cols-5 .card-title,
+.row-cols-6 .card-title,
+.row-cols-8 .card-title {
+    font-size: 0.75rem;
+    margin-bottom: 0 !important;
+}
+
+.row-cols-4 .dex-badge,
+.row-cols-5 .dex-badge,
+.row-cols-6 .dex-badge,
+.row-cols-8 .dex-badge {
+    font-size: 0.6rem;
+    padding: 0.15rem 0.3rem;
+    margin: 0.1rem !important;
+}
+
+.row-cols-4 .card-img-container,
+.row-cols-5 .card-img-container,
+.row-cols-6 .card-img-container,
+.row-cols-8 .card-img-container {
+    padding: 0.5rem !important;
+}
+
+.btn-group.shadow-sm {
+    border-radius: 0.25rem;
+    overflow: hidden;
+}
+
+.extra-small {
+    font-size: 0.65rem;
+}
+
+/* Mode bar: every mode stays on a single row, the buttons sharing the width evenly. */
+.mode-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.mode-bar>.btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-left: 0;
+    padding-right: 0;
+}
+
+/* Only wide screens can fit the labelled buttons at their natural size (the bar needs ~1100px
+   for all modes plus Add), so below that the buttons keep sharing the width evenly. */
+@media (min-width: 1200px) {
+    .mode-bar {
+        flex-wrap: wrap;
+    }
+
+    .mode-bar>.btn {
+        flex: 0 0 auto;
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+    }
+}
