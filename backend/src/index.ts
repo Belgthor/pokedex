@@ -10,6 +10,16 @@ import pokemonRoutes from './routes/pokemonRoutes';
 import trainerRoutes from './routes/trainerRoutes';
 import path from 'path';
 import fs from 'fs';
+import { getJwtSecrets } from './config/secrets';
+
+// Fail fast: signing secrets must be present and real before anything is served. Starting with a
+// missing or template value would issue tokens anyone can forge.
+try {
+    getJwtSecrets();
+} catch (error: any) {
+    console.error(`[Startup] ${error.message}`);
+    process.exit(1);
+}
 
 const allowedOrigins = [
     'https://netfamily.ca',

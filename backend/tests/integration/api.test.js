@@ -24,8 +24,8 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 
 const BACKEND_ROOT = path.resolve(__dirname, '../..');
-const ACCESS_SECRET = 'integration-access-secret';
-const REFRESH_SECRET = 'integration-refresh-secret';
+const ACCESS_SECRET = 'integration-access-secret-0123456789abcdef';
+const REFRESH_SECRET = 'integration-refresh-secret-0123456789abcdef';
 const PASSWORD = 'correct-horse-battery';
 
 const ctx = { logs: [] };

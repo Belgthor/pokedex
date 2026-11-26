@@ -7,8 +7,8 @@
  *
  * The secrets are set before the controller is required, because it reads them at import time.
  */
-process.env.JWT_SECRET = 'test-access-secret';
-process.env.REFRESH_TOKEN_SECRET = 'test-refresh-secret';
+process.env.JWT_SECRET = 'test-access-secret-0123456789abcdef';
+process.env.REFRESH_TOKEN_SECRET = 'test-refresh-secret-0123456789abcdef';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

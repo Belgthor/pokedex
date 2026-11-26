@@ -1,8 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import Trainer from '../models/Trainer';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your_access_token_secret';
+import { getJwtSecrets } from '../config/secrets';
 
 export interface AuthRequest extends Request {
     user?: {
@@ -19,7 +18,7 @@ export const authMiddleware = async (req: AuthRequest, res: Response, next: Next
     if (!token) return res.status(401).json({ message: 'Access Token required' });
 
     try {
-        const decoded: any = jwt.verify(token, JWT_SECRET);
+        const decoded: any = jwt.verify(token, getJwtSecrets().access);
 
         // Verify trainer still has at least one non-revoked, non-expired active device session
         const now = new Date();
