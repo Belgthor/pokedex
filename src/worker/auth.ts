@@ -119,8 +119,23 @@ function forwarded(request: Request, name: string): string | null {
   return value || null
 }
 
+/** `APP_ORIGIN` may hold several origins, comma separated (preview + public site). */
+function configuredOrigins(env: Env): string[] {
+  if (!env.APP_ORIGIN) return []
+  const origins: string[] = []
+  for (const part of env.APP_ORIGIN.split(',')) {
+    try {
+      origins.push(new URL(part.trim()).origin)
+    } catch {
+      // Ignore a malformed entry instead of refusing every request.
+    }
+  }
+  return origins
+}
+
 export function isSecureRequest(request: Request, env: Env): boolean {
-  if (env.APP_ORIGIN) return new URL(env.APP_ORIGIN).protocol === 'https:'
+  const configured = configuredOrigins(env)[0]
+  if (configured) return configured.startsWith('https:')
   return (
     (forwarded(request, 'x-forwarded-proto') ||
       new URL(request.url).protocol.replace(':', '')) === 'https'
@@ -150,26 +165,51 @@ export function clearSessionCookie(secure: boolean): string {
   ].join('; ')
 }
 
+/** Every host this request could legitimately have been addressed as. */
+function requestHosts(request: Request): string[] {
+  const hosts: string[] = []
+  for (const value of [
+    forwarded(request, 'x-forwarded-host'),
+    request.headers.get('host')?.trim().toLowerCase() ?? null,
+    new URL(request.url).host.toLowerCase(),
+  ])
+    if (value && !hosts.includes(value)) hosts.push(value)
+  return hosts
+}
+
 /**
- * SameSite=Lax plus a same-origin check on every write. With `APP_ORIGIN` set the
- * whole origin must match; behind a proxy that rewrites the request URL we fall
- * back to comparing the host the browser addressed.
+ * SameSite=Lax plus a same-origin check on every write. Browsers set
+ * `Sec-Fetch-Site` themselves, so it still reads `same-origin` when a reverse
+ * proxy rewrites `Host` and `Origin` no longer matches the request URL. Otherwise
+ * the origin must match `APP_ORIGIN` or a host the browser addressed directly.
  */
 export function isSameOrigin(request: Request, env: Env): boolean {
-  const origin = request.headers.get('Origin')
-  if (!origin) return false
-  let supplied: URL
+  const site = request.headers.get('sec-fetch-site')
+  if (site === 'same-origin') return true
+  if (site === 'cross-site') return false
+
+  const supplied = request.headers.get('Origin')
+  if (!supplied) {
+    // No Origin at all: a proxy stripped it, or a non-browser client called the
+    // API. Browsers always send Origin on writes, so this is not cross-site.
+    return true
+  }
+
+  let origin: URL
   try {
-    supplied = new URL(origin)
+    origin = new URL(supplied)
   } catch {
     return false
   }
-  if (env.APP_ORIGIN) return supplied.origin === new URL(env.APP_ORIGIN).origin
-  const host =
-    forwarded(request, 'x-forwarded-host') ||
-    request.headers.get('host') ||
-    new URL(request.url).host
-  return supplied.host.toLowerCase() === host.toLowerCase()
+  if (origin.origin === 'null') return false
+
+  if (configuredOrigins(env).includes(origin.origin)) return true
+  if (requestHosts(request).includes(origin.host.toLowerCase())) return true
+
+  console.warn(
+    `refused cross-origin write: origin=${origin.origin} host=${requestHosts(request).join('|')}`,
+  )
+  return false
 }
 
 export function normalizeEmail(value: unknown): string | null {

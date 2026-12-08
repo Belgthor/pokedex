@@ -254,3 +254,39 @@ test('missing MongoDB reports an unavailable database instead of leaking data', 
   expect((await call(app, '/api/session')).status).toBe(503)
   expect((await call(app, '/api/auth/register', { method: 'POST', body: { email: 'x@y.z', password: 'long enough' } })).status).toBe(503)
 })
+
+test('writes pass behind a proxy that rewrites the host header', async () => {
+  const { app } = makeApp()
+  const credentials = { email: 'proxy@example.com', password: 'proxy password 1' }
+  const post = (path: string, origin: string, site?: string, extraEnv = env) =>
+    app.request(
+      `http://127.0.0.1:3001${path}`,
+      {
+        method: 'POST',
+        headers: {
+          Origin: origin,
+          ...(site ? { 'Sec-Fetch-Site': site } : {}),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(credentials),
+      },
+      extraEnv,
+    )
+
+  // nginx-style proxy_pass: Host is the upstream address, the browser says same-origin.
+  const rewritten = await post('/api/auth/register', 'https://pokedex.netfamily.ca', 'same-origin')
+  expect(rewritten.status).toBe(200)
+
+  // Even without the browser hint, the configured public origin is accepted.
+  const configured = await post('/api/auth/login', 'https://pokedex.netfamily.ca', undefined, {
+    ...env,
+    APP_ORIGIN: 'https://pokedex.netfamily.ca',
+  })
+  expect(configured.status).toBe(200)
+
+  const foreign = await post('/api/auth/login', 'https://evil.example', 'cross-site', {
+    ...env,
+    APP_ORIGIN: 'https://pokedex.netfamily.ca',
+  })
+  expect(foreign.status).toBe(403)
+})

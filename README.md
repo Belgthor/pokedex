@@ -40,7 +40,7 @@ Everything is scoped by the authenticated account id; reads are shared inside th
 | --- | --- |
 | `MONGODB_URI` | Connection string. Use the standard `mongodb://host1,host2` seed list, or `mongodb+srv://…` where SRV DNS works. |
 | `MONGODB_DB` | Database name, defaults to `catchclub`. |
-| `APP_ORIGIN` | Public origin, e.g. `https://pokedex.netfamily.ca`. Used for the CSRF check and the `Secure` cookie; optional on loopback. |
+| `APP_ORIGIN` | Public origin, e.g. `https://pokedex.netfamily.ca`. Used for the CSRF check and the `Secure` cookie; comma separate several origins. Optional on loopback. |
 
 Workers run on Cloudflare's network, so `MONGODB_URI` must be reachable from the
 public internet (MongoDB Atlas, or a host with auth + TLS). A private LAN address such as
@@ -132,6 +132,14 @@ Set `APP_ORIGIN=https://pokedex.netfamily.ca` (exact origin, https) in `.dev.var
 CSRF check and the `Secure` cookie match your domain. Registration is open to anyone who
 can load the page, so keep the URL within the squad or put the site behind your tunnel's
 access control.
+
+Every write is checked against the browser's `Origin` header. If a proxy in front of the
+app rewrites `Host` (nginx's `proxy_pass` does by default) the browser's `Sec-Fetch-Site`
+header still proves the request came from your own page, so sign-in keeps working. A
+`Cross-origin request refused.` answer means something else is calling the API with a
+foreign `Origin`; the Worker logs the origin and hosts it saw, e.g.
+`wrangler dev` output or your process log. If your proxy forwards `X-Forwarded-Host`,
+its value is accepted as well.
 
 ### On your own Cloudflare account
 
