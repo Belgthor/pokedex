@@ -7,7 +7,8 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build && node scripts/postbuild.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
-    "test": "bun test"
+    "test": "bun test",
+    "start": "bun run build && node scripts/prepare-selfhost.mjs && wrangler dev --config dist/web_app/wrangler.json --ip 0.0.0.0 --port 3001"
   },
   "dependencies": {
     "@freebuff/auth": "0.1.0",

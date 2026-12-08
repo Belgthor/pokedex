@@ -38,6 +38,10 @@ reads are shared inside the group.
 | `MONGODB_URI` | Connection string. Use the standard `mongodb://host1,host2` seed list, or `mongodb+srv://…` where SRV DNS works. |
 | `MONGODB_DB` | Database name, defaults to `catchclub`. |
 
+Workers run on Cloudflare's network, so `MONGODB_URI` must be reachable from the
+public internet (MongoDB Atlas, or a host with auth + TLS). A private LAN address such as
+`192.168.x.x` only works when the app itself runs on that network, not when it is deployed.
+
 Locally, copy `.dev.vars.example` to `.dev.vars` (gitignored):
 
 ```sh
@@ -91,6 +95,54 @@ python3 -m venv .venv && .venv/bin/pip install pillow
 .venv/bin/python scripts/optimize-sprites.py   # lossless WebP, ~3.7k files
 node scripts/build-catalog.mjs
 ```
+
+## Host it yourself
+
+The app is a Cloudflare Worker (workerd), so it can run on your own machine next to your
+MongoDB and be exposed on your own domain.
+
+1. Copy `.dev.vars.example` to `.dev.vars` and set `MONGODB_URI` (for example
+   `mongodb://192.168.8.111:27017`) and `MONGODB_DB=catchclub`.
+2. `bun install && bun run start` builds the Worker and serves it on `0.0.0.0:3001` with
+   workerd. The Worker runs on your network, so it can reach a private MongoDB. On
+   loopback this uses the single local-preview trainer.
+3. Put it behind your tunnel or reverse proxy for your domain, for example a Cloudflare
+   Tunnel pointing at `http://localhost:3001`.
+
+### Trainer sign-in on your own domain
+
+Sign in with Freebuff is bound to exact callback URLs, so register your domain once:
+
+```sh
+npx @freebuff/auth register --project catch-club --name "Catch Club" \
+  --environment production --redirect-uri https://pokedex.netfamily.ca/auth/freebuff/callback
+```
+
+That signs in with your Freebuff CLI login and prints `FREEBUFF_CLIENT_ID`. Add the
+values to `.dev.vars` — they are public configuration, not secrets:
+
+```sh
+FREEBUFF_CLIENT_ID=...
+FREEBUFF_ISSUER=https://freebuff.com/oidc
+APP_ORIGIN=https://pokedex.netfamily.ca
+```
+
+`APP_ORIGIN` must be the exact https origin. Once it is set the local-preview trainer is
+disabled and every trainer signs in with their own account; keep the same project slug
+for later environments so user IDs stay stable.
+
+### On your own Cloudflare account
+
+```sh
+bun run build
+wrangler login
+wrangler deploy --config dist/web_app/wrangler.json
+wrangler secret put MONGODB_URI --config dist/web_app/wrangler.json
+```
+
+Set `MONGODB_DB`, `FREEBUFF_CLIENT_ID`, `FREEBUFF_ISSUER` and `APP_ORIGIN` as secrets or
+vars on that Worker as well. A Worker deployed to Cloudflare cannot reach a private LAN
+address, so a self-hosted MongoDB needs to be publicly reachable in that setup.
 
 ## Publish with Freebuff
 
