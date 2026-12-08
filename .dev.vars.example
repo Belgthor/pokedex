@@ -3,3 +3,7 @@
 # your network resolves SRV records.
 MONGODB_URI=mongodb://127.0.0.1:27017
 MONGODB_DB=catchclub
+
+# Public origin of the deployed app, used for the CSRF check and the Secure
+# cookie. Leave it out on plain http://localhost.
+# APP_ORIGIN=https://pokedex.netfamily.ca

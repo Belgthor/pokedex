@@ -31,8 +31,6 @@ export type ActivityItem = {
 
 export type Session = {
   user: { sub: string; name?: string; email?: string } | null
-  mode: 'local' | 'freebuff' | 'setup'
-  database: boolean
   trainer: Trainer | null
 }
 

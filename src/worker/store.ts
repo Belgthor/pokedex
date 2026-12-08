@@ -2,6 +2,22 @@ import type { ActivityItem, CatchRecord, Trainer } from '../shared/types'
 
 export type Identity = { sub: string; name?: string; email?: string }
 
+export type Account = {
+  sub: string
+  email: string
+  name: string
+  /** PBKDF2 hash produced by `hashPassword`; never the password itself. */
+  passwordHash: string
+  createdAt: number
+}
+
+export type SessionRecord = {
+  sub: string
+  name: string
+  email: string
+  expiresAt: number
+}
+
 export type SetCatchInput = {
   sub: string
   form: string
@@ -16,6 +32,12 @@ export type SetCatchResult = {
 
 /** The storage contract: MongoDB implements it in production, memory in tests. */
 export interface Store {
+  /** Returns null when the email is already registered. */
+  createAccount(account: Account): Promise<Account | null>
+  findAccountByEmail(email: string): Promise<Account | null>
+  createSession(id: string, session: SessionRecord): Promise<void>
+  getSession(id: string): Promise<SessionRecord | null>
+  deleteSession(id: string): Promise<void>
   ensureTrainer(identity: Identity): Promise<Trainer>
   renameTrainer(sub: string, name: string): Promise<Trainer>
   listTrainers(): Promise<Trainer[]>

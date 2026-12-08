@@ -1,21 +1,36 @@
-import { isSameOriginRequest } from '@freebuff/auth'
-import type { FreebuffUser } from '@freebuff/auth'
 import { Hono, type Context, type Handler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { appOrigin, currentUser, isLocalPreview, type Env } from './auth'
+import {
+  SESSION_TTL_MS,
+  clearSessionCookie,
+  hashPassword,
+  isSameOrigin,
+  isSecureRequest,
+  newSessionToken,
+  normalizeEmail,
+  readSessionToken,
+  sessionCookie,
+  sessionId,
+  validPassword,
+  verifyPassword,
+  type Env,
+} from './auth'
 import { openMongoStore } from './mongo'
 import {
   cleanTrainerName,
+  defaultTrainerName,
   parseForm,
+  type Account,
+  type Identity,
+  type SessionRecord,
   type Store,
   type StoreFactory,
 } from './store'
 
 type AppContext = {
   Bindings: Env
-  Variables: { user: FreebuffUser }
+  Variables: { user: Identity; store: Store }
 }
-type Authenticate = (request: Request, env: Env) => Promise<FreebuffUser | null>
 
 const TRAINER_ROUTES = [
   '/api/trainer',
@@ -28,16 +43,40 @@ const UNAVAILABLE = {
   error: 'The catch club database is not reachable right now.',
 }
 
-/** Tests inject identities and storage; production uses Freebuff auth + MongoDB. */
-export function createApp(
-  authenticate: Authenticate = currentUser,
-  openStore: StoreFactory = openMongoStore,
-) {
+const WRONG_CREDENTIALS = { error: 'That email and password do not match.' }
+
+/** Crude per-isolate throttle so a public login form is not a free oracle. */
+const attempts = new Map<string, { count: number; resetAt: number }>()
+const ATTEMPT_WINDOW = 5 * 60_000
+const ATTEMPT_LIMIT = 8
+
+function callerKey(c: Context<AppContext>): string {
+  const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
+  return c.req.header('cf-connecting-ip') || forwarded || 'local'
+}
+
+function throttled(key: string): boolean {
+  const entry = attempts.get(key)
+  if (attempts.size > 5000) attempts.clear()
+  return Boolean(entry && entry.resetAt > Date.now() && entry.count >= ATTEMPT_LIMIT)
+}
+
+function recordFailure(key: string) {
+  const now = Date.now()
+  const entry = attempts.get(key)
+  if (!entry || entry.resetAt <= now)
+    attempts.set(key, { count: 1, resetAt: now + ATTEMPT_WINDOW })
+  else entry.count += 1
+}
+
+/** Tests inject storage; production uses MongoDB. */
+export function createApp(openStore: StoreFactory = openMongoStore) {
   const app = new Hono<AppContext>()
 
   app.get('/api/health', (c) =>
     c.json({ ok: true, mongo: Boolean(c.env.MONGODB_URI) }),
   )
+
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     await next()
@@ -50,134 +89,236 @@ export function createApp(
     }),
   )
 
-  /** Opens one MongoDB client for the request and always closes it again. */
-  async function withStore<T>(
-    c: Context<AppContext>,
-    run: (store: Store) => Promise<T>,
-  ): Promise<T | Response> {
-    let store: Store | null = null
+  /**
+   * One MongoDB client per request, opened before the handlers and closed after
+   * the response is built. The live stream manages its own client for its whole
+   * lifetime, so it is skipped here.
+   */
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path === '/api/stream') return next()
+    let store: Store
     try {
       store = await openStore(c.env)
-      return await run(store)
     } catch (error) {
       console.error('mongo error', error)
       return c.json(UNAVAILABLE, 503)
-    } finally {
-      if (store) await store.close().catch(() => undefined)
     }
+    c.set('store', store)
+    try {
+      await next()
+    } finally {
+      await store.close().catch(() => undefined)
+    }
+  })
+
+  async function currentSession(
+    c: Context<AppContext>,
+    store: Store = c.get('store'),
+  ): Promise<{ id: string; record: SessionRecord } | null> {
+    const token = readSessionToken(c.req.raw)
+    if (!token) return null
+    const id = await sessionId(token)
+    const record = await store.getSession(id)
+    return record ? { id, record } : null
   }
 
-  app.get('/api/session', async (c) => {
-    const user = await authenticate(c.req.raw, c.env)
-    let trainer = null
-    let database = false
-    if (user) {
-      let store: Store | null = null
-      try {
-        store = await openStore(c.env)
-        database = true
-        trainer = await store.ensureTrainer(user)
-      } catch (error) {
-        console.error('session store error', error)
-      } finally {
-        if (store) await store.close().catch(() => undefined)
-      }
-    } else {
-      database = Boolean(c.env.MONGODB_URI)
-    }
-    return c.json({
-      user,
-      trainer,
-      mode: isLocalPreview(c.req.raw, c.env)
-        ? 'local'
-        : c.env.FREEBUFF_CLIENT_ID && c.env.APP_ORIGIN
-          ? 'freebuff'
-          : 'setup',
-      database,
+  function publicUser(record: Pick<SessionRecord, 'sub' | 'name' | 'email'>) {
+    return { sub: record.sub, name: record.name, email: record.email }
+  }
+
+  async function startSession(c: Context<AppContext>, account: Account) {
+    const token = newSessionToken()
+    await c.get('store').createSession(await sessionId(token), {
+      sub: account.sub,
+      name: account.name,
+      email: account.email,
+      expiresAt: Date.now() + SESSION_TTL_MS,
     })
+    c.header(
+      'Set-Cookie',
+      sessionCookie(token, isSecureRequest(c.req.raw, c.env)),
+    )
+  }
+
+  app.post('/api/auth/register', async (c) => {
+    if (!isSameOrigin(c.req.raw, c.env))
+      return c.json({ error: 'Cross-origin request refused.' }, 403)
+    const key = `register:${callerKey(c)}`
+    if (throttled(key))
+      return c.json(
+        { error: 'Too many attempts. Try again in a few minutes.' },
+        429,
+      )
+
+    const body: unknown = await c.req.json().catch(() => null)
+    const input =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as { email?: unknown; name?: unknown; password?: unknown })
+        : null
+    const email = normalizeEmail(input?.email)
+    const password = validPassword(input?.password)
+    if (!email) return c.json({ error: 'Enter a valid email address.' }, 400)
+    if (!password)
+      return c.json({ error: 'Passwords need at least 8 characters.' }, 400)
+    const name =
+      cleanTrainerName(input?.name) || defaultTrainerName({ sub: '', email })
+
+    recordFailure(key)
+    const account = await c.get('store').createAccount({
+      sub: crypto.randomUUID(),
+      email,
+      name,
+      passwordHash: await hashPassword(password),
+      createdAt: Date.now(),
+    })
+    if (!account)
+      return c.json(
+        { error: 'An account with that email already exists.' },
+        409,
+      )
+
+    await startSession(c, account)
+    const trainer = await c.get('store').ensureTrainer(account)
+    return c.json({ user: publicUser(account), trainer })
+  })
+
+  app.post('/api/auth/login', async (c) => {
+    if (!isSameOrigin(c.req.raw, c.env))
+      return c.json({ error: 'Cross-origin request refused.' }, 403)
+
+    const body: unknown = await c.req.json().catch(() => null)
+    const input =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as { email?: unknown; password?: unknown })
+        : null
+    const email = normalizeEmail(input?.email)
+    const password = typeof input?.password === 'string' ? input.password : ''
+    if (!email || !password)
+      return c.json({ error: 'Enter your email and password.' }, 400)
+
+    const key = `login:${callerKey(c)}:${email}`
+    if (throttled(key))
+      return c.json(
+        { error: 'Too many attempts. Try again in a few minutes.' },
+        429,
+      )
+
+    const store = c.get('store')
+    const account = await store.findAccountByEmail(email)
+    if (!account) {
+      // Spend the same time as a real check so timing does not reveal accounts.
+      await hashPassword(password)
+      recordFailure(key)
+      return c.json(WRONG_CREDENTIALS, 401)
+    }
+    if (!(await verifyPassword(password, account.passwordHash))) {
+      recordFailure(key)
+      return c.json(WRONG_CREDENTIALS, 401)
+    }
+
+    attempts.delete(key)
+    await startSession(c, account)
+    const trainer = await store.ensureTrainer(account)
+    return c.json({ user: publicUser(account), trainer })
+  })
+
+  app.post('/api/auth/logout', async (c) => {
+    if (!isSameOrigin(c.req.raw, c.env))
+      return c.json({ error: 'Cross-origin request refused.' }, 403)
+    const token = readSessionToken(c.req.raw)
+    if (token) await c.get('store').deleteSession(await sessionId(token))
+    c.header(
+      'Set-Cookie',
+      clearSessionCookie(isSecureRequest(c.req.raw, c.env)),
+    )
+    return c.json({ ok: true })
+  })
+
+  app.get('/api/session', async (c) => {
+    const found = await currentSession(c)
+    if (!found) return c.json({ user: null, trainer: null })
+    const trainer = await c.get('store').ensureTrainer(found.record)
+    return c.json({ user: publicUser(found.record), trainer })
   })
 
   const guard: Handler<AppContext> = async (c, next) => {
-    const user = await authenticate(c.req.raw, c.env)
-    if (!user) return c.json({ error: 'Sign in required.' }, 401)
-    if (!['GET', 'HEAD'].includes(c.req.method)) {
-      const origin = appOrigin(c.req.raw, c.env)
-      if (!origin || !isSameOriginRequest(c.req.raw, origin))
-        return c.json({ error: 'Cross-origin request refused.' }, 403)
-    }
-    c.set('user', user)
+    if (
+      c.req.method !== 'GET' &&
+      c.req.method !== 'HEAD' &&
+      !isSameOrigin(c.req.raw, c.env)
+    )
+      return c.json({ error: 'Cross-origin request refused.' }, 403)
+    const found = await currentSession(c)
+    if (!found) return c.json({ error: 'Sign in required.' }, 401)
+    c.set('user', publicUser(found.record))
     await next()
   }
   for (const path of TRAINER_ROUTES) app.use(path, guard)
 
-  app.get('/api/collection', (c) =>
-    withStore(c, async (store) => {
-      const [trainers, catches, latest] = await Promise.all([
-        store.listTrainers(),
-        store.listCatches(),
-        store.latestSeq(),
-      ])
-      return c.json({ trainers, catches, latest })
-    }),
-  )
+  app.get('/api/collection', async (c) => {
+    const store = c.get('store')
+    const [trainers, catches, latest] = await Promise.all([
+      store.listTrainers(),
+      store.listCatches(),
+      store.latestSeq(),
+    ])
+    return c.json({ trainers, catches, latest })
+  })
 
-  app.get('/api/activity', (c) =>
-    withStore(c, async (store) => {
-      const limit = Math.min(
-        Math.max(Number(new URL(c.req.url).searchParams.get('limit')) || 24, 1),
-        60,
+  app.get('/api/activity', async (c) => {
+    const store = c.get('store')
+    const limit = Math.min(
+      Math.max(Number(new URL(c.req.url).searchParams.get('limit')) || 24, 1),
+      60,
+    )
+    return c.json({ activity: await store.listActivity(limit) })
+  })
+
+  app.post('/api/trainer', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return c.json({ error: 'Enter a trainer name.' }, 400)
+    const name = cleanTrainerName((body as { name?: unknown }).name)
+    if (!name)
+      return c.json(
+        { error: 'Trainer names need 2–24 letters, numbers or spaces.' },
+        400,
       )
-      return c.json({ activity: await store.listActivity(limit) })
-    }),
-  )
+    const store = c.get('store')
+    const trainer = await store.renameTrainer(c.get('user').sub, name)
+    // Keep the session's display name in step with the trainer name.
+    return c.json({ trainer, latest: await store.latestSeq() })
+  })
 
-  app.post('/api/trainer', (c) =>
-    withStore(c, async (store) => {
-      const body: unknown = await c.req.json().catch(() => null)
-      if (!body || typeof body !== 'object' || Array.isArray(body))
-        return c.json({ error: 'Enter a trainer name.' }, 400)
-      const name = cleanTrainerName((body as { name?: unknown }).name)
-      if (!name)
-        return c.json(
-          { error: 'Trainer names need 2–24 letters, numbers or spaces.' },
-          400,
-        )
-      const trainer = await store.renameTrainer(c.get('user').sub, name)
-      return c.json({ trainer, latest: await store.latestSeq() })
-    }),
-  )
+  app.post('/api/catches', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null)
+    const input =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as { form?: unknown; shiny?: unknown; caught?: unknown })
+        : null
+    const parsed = parseForm(input?.form)
+    if (
+      !input ||
+      !parsed ||
+      typeof input.shiny !== 'boolean' ||
+      typeof input.caught !== 'boolean'
+    )
+      return c.json({ error: 'That catch is not valid.' }, 400)
 
-  app.post('/api/catches', (c) =>
-    withStore(c, async (store) => {
-      const body: unknown = await c.req.json().catch(() => null)
-      const input =
-        body && typeof body === 'object' && !Array.isArray(body)
-          ? (body as { form?: unknown; shiny?: unknown; caught?: unknown })
-          : null
-      const parsed = parseForm(input?.form)
-      if (
-        !input ||
-        !parsed ||
-        typeof input.shiny !== 'boolean' ||
-        typeof input.caught !== 'boolean'
-      )
-        return c.json({ error: 'That catch is not valid.' }, 400)
-
-      const result = await store.setCatch({
-        sub: c.get('user').sub,
-        form: parsed.form,
-        shiny: input.shiny,
-        caught: input.caught,
-      })
-      return c.json({
-        changed: result.changed,
-        caught: input.caught,
-        shiny: input.shiny,
-        form: parsed.form,
-        latest: result.latest,
-      })
-    }),
-  )
+    const result = await c.get('store').setCatch({
+      sub: c.get('user').sub,
+      form: parsed.form,
+      shiny: input.shiny,
+      caught: input.caught,
+    })
+    return c.json({
+      changed: result.changed,
+      caught: input.caught,
+      shiny: input.shiny,
+      form: parsed.form,
+      latest: result.latest,
+    })
+  })
 
   /**
    * Server-sent events: the browser holds one connection and is told whenever
@@ -187,6 +328,11 @@ export function createApp(
     let store: Store
     try {
       store = await openStore(c.env)
+      const found = await currentSession(c, store)
+      if (!found) {
+        await store.close().catch(() => undefined)
+        return c.json({ error: 'Sign in required.' }, 401)
+      }
     } catch (error) {
       console.error('stream store error', error)
       return c.json(UNAVAILABLE, 503)

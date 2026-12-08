@@ -4,7 +4,9 @@ import {
   DEFAULT_DB,
   catchKey,
   defaultTrainerName,
+  type Account,
   type Identity,
+  type SessionRecord,
   type SetCatchInput,
   type SetCatchResult,
   type Store,
@@ -36,6 +38,22 @@ type EventDoc = {
 
 type CounterDoc = { _id: string; seq: number }
 
+type AccountDoc = {
+  _id: string
+  email: string
+  name: string
+  passwordHash: string
+  createdAt: number
+}
+
+type SessionDoc = {
+  _id: string
+  sub: string
+  name: string
+  email: string
+  expiresAt: number
+}
+
 /**
  * Index creation is idempotent but not free, so each isolate does it once per
  * cluster instead of on every request.
@@ -50,6 +68,11 @@ async function ensureIndexes(client: MongoClient, db: Db): Promise<void> {
       await db.collection<TrainerDoc>('trainers').createIndex({ createdAt: 1 })
       await db.collection<CatchDoc>('catches').createIndex({ sub: 1 })
       await db.collection<EventDoc>('events').createIndex({ seq: -1 })
+      await db.collection<AccountDoc>('accounts').createIndex({ email: 1 }, { unique: true })
+      // MongoDB drops expired sessions for us.
+      await db
+        .collection<SessionDoc>('sessions')
+        .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
     })().catch((error) => {
       prepared.delete(key)
       throw error
@@ -78,6 +101,8 @@ export async function createMongoStore(
   const catches = db.collection<CatchDoc>('catches')
   const events = db.collection<EventDoc>('events')
   const counters = db.collection<CounterDoc>('counters')
+  const accounts = db.collection<AccountDoc>('accounts')
+  const sessions = db.collection<SessionDoc>('sessions')
 
   const mapTrainer = (doc: TrainerDoc): Trainer => ({
     sub: doc._id,
@@ -100,6 +125,59 @@ export async function createMongoStore(
   }
 
   return {
+    async createAccount(account: Account): Promise<Account | null> {
+      try {
+        await accounts.insertOne({
+          _id: account.sub,
+          email: account.email,
+          name: account.name,
+          passwordHash: account.passwordHash,
+          createdAt: account.createdAt,
+        })
+      } catch (error) {
+        // The unique index on email decides who registers an address first.
+        if ((error as { code?: number }).code === 11000) return null
+        throw error
+      }
+      return account
+    },
+
+    async findAccountByEmail(email: string): Promise<Account | null> {
+      const doc = await accounts.findOne({ email })
+      return doc
+        ? {
+            sub: doc._id,
+            email: doc.email,
+            name: doc.name,
+            passwordHash: doc.passwordHash,
+            createdAt: doc.createdAt,
+          }
+        : null
+    },
+
+    async createSession(id: string, session: SessionRecord): Promise<void> {
+      await sessions.insertOne({ _id: id, ...session })
+    },
+
+    async getSession(id: string): Promise<SessionRecord | null> {
+      const doc = await sessions.findOne({ _id: id })
+      if (!doc) return null
+      if (doc.expiresAt <= Date.now()) {
+        await sessions.deleteOne({ _id: id })
+        return null
+      }
+      return {
+        sub: doc.sub,
+        name: doc.name,
+        email: doc.email,
+        expiresAt: doc.expiresAt,
+      }
+    },
+
+    async deleteSession(id: string): Promise<void> {
+      await sessions.deleteOne({ _id: id })
+    },
+
     async ensureTrainer(identity: Identity): Promise<Trainer> {
       const now = Date.now()
       const existing = await trainers.findOne({ _id: identity.sub })

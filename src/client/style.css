@@ -1220,3 +1220,68 @@ h3 {
   background: rgba(255, 255, 255, 0.06);
   color: #bfeaff;
 }
+
+/* ---------- accounts ---------- */
+
+.auth {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 100%);
+  margin: 18px auto 0;
+  text-align: left;
+}
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+}
+.auth-tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.auth-tabs button.is-active {
+  background: rgba(77, 214, 255, 0.14);
+  color: #d7f4ff;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.field input {
+  width: 100%;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  padding: 11px 13px;
+  font-size: 14px;
+}
+.field input:focus {
+  outline: 2px solid rgba(77, 214, 255, 0.45);
+  outline-offset: 1px;
+}
+.auth-error {
+  margin: 0;
+  padding: 10px 13px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 123, 140, 0.35);
+  background: rgba(255, 95, 120, 0.12);
+  color: #ffd3da;
+  font-size: 13px;
+}

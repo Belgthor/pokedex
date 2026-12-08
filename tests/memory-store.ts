@@ -2,7 +2,9 @@ import type { ActivityItem, CatchRecord, Trainer } from '../src/shared/types'
 import {
   catchKey,
   defaultTrainerName,
+  type Account,
   type Identity,
+  type SessionRecord,
   type SetCatchInput,
   type Store,
 } from '../src/worker/store'
@@ -11,11 +13,42 @@ import {
 export function createMemoryStore(): Store {
   const trainers = new Map<string, Trainer>()
   const catches = new Map<string, CatchRecord>()
+  const accounts = new Map<string, Account>()
+  const sessions = new Map<string, SessionRecord>()
   // Events store only the sub; trainer names are resolved at read time, as in MongoDB.
   const activity: Omit<ActivityItem, 'name'>[] = []
   let seq = 0
 
   return {
+    async createAccount(account: Account) {
+      for (const existing of accounts.values())
+        if (existing.email === account.email) return null
+      accounts.set(account.email, account)
+      return account
+    },
+
+    async findAccountByEmail(email: string) {
+      return accounts.get(email) ?? null
+    },
+
+    async createSession(id: string, session: SessionRecord) {
+      sessions.set(id, session)
+    },
+
+    async getSession(id: string) {
+      const session = sessions.get(id)
+      if (!session) return null
+      if (session.expiresAt <= Date.now()) {
+        sessions.delete(id)
+        return null
+      }
+      return session
+    },
+
+    async deleteSession(id: string) {
+      sessions.delete(id)
+    },
+
     async ensureTrainer(identity: Identity) {
       const existing = trainers.get(identity.sub)
       if (existing) return existing

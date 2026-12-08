@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type {
   ActivityItem,
@@ -48,6 +48,115 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
   )
 }
 
+function AuthPanel({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await request(`/api/auth/${mode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email,
+          password,
+          ...(mode === 'register' ? { name } : {}),
+        }),
+      })
+      await onSignedIn()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That did not work. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="auth" onSubmit={(event) => void submit(event)}>
+      <div className="auth-tabs" role="tablist" aria-label="Account">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'login'}
+          className={mode === 'login' ? 'is-active' : undefined}
+          onClick={() => {
+            setMode('login')
+            setError('')
+          }}
+        >
+          Sign in
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'register'}
+          className={mode === 'register' ? 'is-active' : undefined}
+          onClick={() => {
+            setMode('register')
+            setError('')
+          }}
+        >
+          Create account
+        </button>
+      </div>
+      {mode === 'register' && (
+        <label className="field">
+          <span>Trainer name</span>
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Ash"
+            autoComplete="nickname"
+            maxLength={24}
+          />
+        </label>
+      )}
+      <label className="field">
+        <span>Email</span>
+        <input
+          type="email"
+          required
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          autoComplete="email"
+        />
+      </label>
+      <label className="field">
+        <span>Password</span>
+        <input
+          type="password"
+          required
+          minLength={8}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+        />
+      </label>
+      {error && (
+        <p role="alert" className="auth-error">
+          {error}
+        </p>
+      )}
+      <button className="button large" disabled={busy}>
+        {busy ? 'One moment…' : mode === 'login' ? 'Sign in' : 'Create account'}
+      </button>
+      <p className="muted small">
+        {mode === 'login'
+          ? 'New here? Create an account to start your collection.'
+          : 'You can rename your trainer and log catches right away.'}
+      </p>
+    </form>
+  )
+}
+
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [collection, setCollection] = useState<CollectionResponse | null>(null)
@@ -71,6 +180,16 @@ function App() {
     setActivity(feed.activity)
   }, [])
 
+  const loadSession = useCallback(async () => {
+    const current = await request<Session>('/api/session')
+    setSession(current)
+    setError('')
+    if (current.user) {
+      setViewing(current.user.sub)
+      await refresh()
+    }
+  }, [refresh])
+
   useEffect(() => {
     let active = true
     void (async () => {
@@ -78,8 +197,10 @@ function App() {
         const current = await request<Session>('/api/session')
         if (!active) return
         setSession(current)
-        if (current.user) setViewing(current.user.sub)
-        if (current.user && current.database) await refresh()
+        if (current.user) {
+          setViewing(current.user.sub)
+          await refresh()
+        }
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : 'Could not open the catch club.')
       } finally {
@@ -91,7 +212,21 @@ function App() {
     }
   }, [refresh])
 
-  const signedIn = Boolean(session?.user && session.database)
+  const signedIn = Boolean(session?.user)
+
+  const signOut = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' })
+    } finally {
+      setSession({ user: null, trainer: null })
+      setCollection(null)
+      setActivity([])
+      setSelected(null)
+      setViewing('squad')
+      setTab('collection')
+      setQuery('')
+    }
+  }, [])
 
   // One server-sent event connection per browser, shared by every view.
   useEffect(() => {
@@ -209,7 +344,22 @@ function App() {
       </div>
     )
 
-  if (session && !session.user)
+  if (!session)
+    return (
+      <div className="gate">
+        <div className="gate-inner">
+          <PokeBall />
+          <span className="eyebrow">Catch Club</span>
+          <h1>The catch club could not open.</h1>
+          <p>{error || 'The database is not reachable right now.'}</p>
+          <button className="button" onClick={() => window.location.reload()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    )
+
+  if (!session.user)
     return (
       <div className="gate">
         <div className="gate-inner">
@@ -224,35 +374,8 @@ function App() {
             Track every shiny and costume you catch in Pokémon GO, and watch your friends fill in
             theirs live.
           </p>
-          {session.mode === 'freebuff' ? (
-            <a className="button large" href="/auth/freebuff/signin?returnTo=%2F">
-              Sign in with Freebuff
-            </a>
-          ) : (
-            <p className="notice">
-              Sign-in is still being set up for this app. Please try again in a moment.
-            </p>
-          )}
+          <AuthPanel onSignedIn={loadSession} />
           <p className="muted small">Each trainer signs in with their own account.</p>
-        </div>
-      </div>
-    )
-
-  if (session?.user && !session.database)
-    return (
-      <div className="gate">
-        <div className="gate-inner">
-          <PokeBall />
-          <span className="eyebrow">Catch Club</span>
-          <h1>Connect a MongoDB database.</h1>
-          <p>
-            Sign-in works, but this app has no MongoDB connection yet. Add your
-            connection string as the <code>MONGODB_URI</code> secret for this site,
-            then reload.
-          </p>
-          <p className="muted small">
-            Trainers and every caught Pokémon are stored in MongoDB.
-          </p>
         </div>
       </div>
     )
@@ -294,13 +417,9 @@ function App() {
                 {initials(me?.name || session.user.name || 'Trainer')}
               </span>
               <span className="account-name">{me?.name || session.user.name || 'Trainer'}</span>
-              {session.mode === 'local' ? (
-                <em className="tag you">Local</em>
-              ) : (
-                <form method="post" action="/auth/freebuff/signout">
-                  <button className="ghost small">Sign out</button>
-                </form>
-              )}
+              <button className="ghost small" onClick={() => void signOut()}>
+                Sign out
+              </button>
             </div>
           )}
         </div>
@@ -327,13 +446,6 @@ function App() {
               <Stat label="Trainers" value={String(trainers.length)} />
             </div>
           </section>
-
-          {session?.mode === 'local' && (
-            <p className="notice">
-              Local preview: you are signed in as one trainer. Publish the app to invite your
-              friends and see each other’s catches live.
-            </p>
-          )}
 
           <div className="viewbar">
             <div className="viewing" role="group" aria-label="Whose collection">

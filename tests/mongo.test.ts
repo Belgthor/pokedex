@@ -16,6 +16,39 @@ integration(
     const dbName = `catchclub_test_${Date.now()}`
     const store = await createMongoStore(uri!, dbName)
 
+    const account = await store.createAccount({
+      sub: 'acct-1',
+      email: 'alice@example.com',
+      name: 'Alice',
+      passwordHash: 'pbkdf2$sha256$210000$c2FsdA==$aGFzaA==',
+      createdAt: Date.now(),
+    })
+    expect(account?.email).toBe('alice@example.com')
+    expect(
+      await store.createAccount({
+        sub: 'acct-2',
+        email: 'alice@example.com',
+        name: 'Impostor',
+        passwordHash: 'x',
+        createdAt: Date.now(),
+      }),
+    ).toBeNull()
+    expect((await store.findAccountByEmail('ALICE@example.com'.toLowerCase()))?.sub).toBe('acct-1')
+    expect(await store.findAccountByEmail('nobody@example.com')).toBeNull()
+
+    const session = {
+      sub: 'acct-1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      expiresAt: Date.now() + 60_000,
+    }
+    await store.createSession('session-1', session)
+    expect(await store.getSession('session-1')).toMatchObject({ sub: 'acct-1' })
+    await store.createSession('session-expired', { ...session, expiresAt: Date.now() - 1 })
+    expect(await store.getSession('session-expired')).toBeNull()
+    await store.deleteSession('session-1')
+    expect(await store.getSession('session-1')).toBeNull()
+
     const alice = await store.ensureTrainer({ sub: 'alice', name: 'Alice' })
     expect(alice).toMatchObject({ sub: 'alice', name: 'Alice' })
     await store.ensureTrainer({ sub: 'bob', name: 'Bob' })
