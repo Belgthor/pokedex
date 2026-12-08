@@ -73,9 +73,22 @@ function recordFailure(key: string) {
 export function createApp(openStore: StoreFactory = openMongoStore) {
   const app = new Hono<AppContext>()
 
-  app.get('/api/health', (c) =>
-    c.json({ ok: true, mongo: Boolean(c.env.MONGODB_URI) }),
-  )
+  /**
+   * Answers whether the database is actually reachable, so a wrong URI or
+   * password shows up here instead of as a mystery sign-in failure.
+   */
+  app.get('/api/health', async (c) => {
+    if (!c.env.MONGODB_URI)
+      return c.json({ ok: true, mongo: false, connected: false })
+    try {
+      const store = await openStore(c.env)
+      await store.close()
+      return c.json({ ok: true, mongo: true, connected: true })
+    } catch (error) {
+      console.error('health mongo error', error)
+      return c.json({ ok: true, mongo: true, connected: false })
+    }
+  })
 
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
@@ -134,10 +147,7 @@ export function createApp(openStore: StoreFactory = openMongoStore) {
       email: account.email,
       expiresAt: Date.now() + SESSION_TTL_MS,
     })
-    c.header(
-      'Set-Cookie',
-      sessionCookie(token, isSecureRequest(c.req.raw, c.env)),
-    )
+    c.header('Set-Cookie', sessionCookie(token, isSecureRequest(c.req.raw)))
   }
 
   app.post('/api/auth/register', async (c) => {
@@ -163,7 +173,6 @@ export function createApp(openStore: StoreFactory = openMongoStore) {
     const name =
       cleanTrainerName(input?.name) || defaultTrainerName({ sub: '', email })
 
-    recordFailure(key)
     const account = await c.get('store').createAccount({
       sub: crypto.randomUUID(),
       email,
@@ -171,12 +180,17 @@ export function createApp(openStore: StoreFactory = openMongoStore) {
       passwordHash: await hashPassword(password),
       createdAt: Date.now(),
     })
-    if (!account)
+    if (!account) {
+      recordFailure(key)
       return c.json(
         { error: 'An account with that email already exists.' },
         409,
       )
+    }
 
+    // A real new trainer, not a guess: the squad signing up from one house must
+    // not lock itself out. Only taken addresses and repeated failures count.
+    attempts.delete(key)
     await startSession(c, account)
     const trainer = await c.get('store').ensureTrainer(account)
     return c.json({ user: publicUser(account), trainer })
@@ -227,10 +241,7 @@ export function createApp(openStore: StoreFactory = openMongoStore) {
       return c.json({ error: 'Cross-origin request refused.' }, 403)
     const token = readSessionToken(c.req.raw)
     if (token) await c.get('store').deleteSession(await sessionId(token))
-    c.header(
-      'Set-Cookie',
-      clearSessionCookie(isSecureRequest(c.req.raw, c.env)),
-    )
+    c.header('Set-Cookie', clearSessionCookie(isSecureRequest(c.req.raw)))
     return c.json({ ok: true })
   })
 

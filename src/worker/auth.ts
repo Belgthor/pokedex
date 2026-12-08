@@ -133,13 +133,24 @@ function configuredOrigins(env: Env): string[] {
   return origins
 }
 
-export function isSecureRequest(request: Request, env: Env): boolean {
-  const configured = configuredOrigins(env)[0]
-  if (configured) return configured.startsWith('https:')
-  return (
-    (forwarded(request, 'x-forwarded-proto') ||
-      new URL(request.url).protocol.replace(':', '')) === 'https'
-  )
+/**
+ * A cookie may only be marked `Secure` when the browser itself reached us over
+ * https. A public https `APP_ORIGIN` does not count: the same app is often opened
+ * on a plain-http LAN address, and browsers then throw the login cookie away.
+ */
+export function isSecureRequest(request: Request): boolean {
+  const proto = forwarded(request, 'x-forwarded-proto')
+  if (proto) return proto === 'https'
+  // Cloudflare puts the visitor's scheme in a small JSON header.
+  const visitor = request.headers.get('cf-visitor')
+  if (visitor) {
+    try {
+      if ((JSON.parse(visitor) as { scheme?: string }).scheme === 'https') return true
+    } catch {
+      // ignore a malformed cf-visitor header
+    }
+  }
+  return new URL(request.url).protocol === 'https:'
 }
 
 export function sessionCookie(token: string, secure: boolean): string {

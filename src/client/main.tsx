@@ -184,10 +184,14 @@ function App() {
     const current = await request<Session>('/api/session')
     setSession(current)
     setError('')
-    if (current.user) {
-      setViewing(current.user.sub)
-      await refresh()
-    }
+    // The server accepted the sign-in but the browser did not keep the cookie:
+    // an embedded preview iframe, or a blocked cookie, would silently loop here.
+    if (!current.user)
+      throw new Error(
+        'Signed in, but this browser did not keep the session cookie. Open Catch Club in its own browser tab (embedded previews block cookies) and sign in again.',
+      )
+    setViewing(current.user.sub)
+    await refresh()
   }, [refresh])
 
   useEffect(() => {

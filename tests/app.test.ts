@@ -19,6 +19,7 @@ type CallOptions = {
   method?: string
   body?: unknown
   origin?: string | null
+  ip?: string
 }
 
 const cookieOf = (response: Response): string => {
@@ -33,6 +34,7 @@ const call = (app: ReturnType<typeof makeApp>['app'], path: string, options: Cal
       method: options.method ?? 'GET',
       headers: {
         ...(options.cookie ? { Cookie: options.cookie } : {}),
+        ...(options.ip ? { 'X-Forwarded-For': options.ip } : {}),
         ...((options.origin ?? env.APP_ORIGIN) ? { Origin: options.origin ?? env.APP_ORIGIN! } : {}),
         'Content-Type': 'application/json',
       },
@@ -249,10 +251,46 @@ test('toggling twice is idempotent and bad input is rejected', async () => {
 
 test('missing MongoDB reports an unavailable database instead of leaking data', async () => {
   const app = createApp()
-  const health = await json<{ ok: boolean; mongo: boolean }>(await call(app, '/api/health'))
-  expect(health).toEqual({ ok: true, mongo: false })
+  const health = await json<{ ok: boolean; mongo: boolean; connected: boolean }>(
+    await call(app, '/api/health'),
+  )
+  expect(health).toEqual({ ok: true, mongo: false, connected: false })
   expect((await call(app, '/api/session')).status).toBe(503)
   expect((await call(app, '/api/auth/register', { method: 'POST', body: { email: 'x@y.z', password: 'long enough' } })).status).toBe(503)
+})
+
+test('signups from one address only count when they fail', async () => {
+  const { app } = makeApp()
+  const signUp = (email: string) =>
+    call(app, '/api/auth/register', {
+      method: 'POST',
+      ip: '203.0.113.9',
+      body: { email, password: 'squad password 1' },
+    })
+
+  // A whole household registering is ten successes, not ten failures.
+  for (let index = 0; index < 10; index += 1)
+    expect((await signUp(`squad${index}@example.com`)).status).toBe(200)
+
+  // Taken addresses are the failures that still count.
+  for (let index = 0; index < 8; index += 1)
+    expect((await signUp('squad0@example.com')).status).toBe(409)
+  expect((await signUp('squad0@example.com')).status).toBe(429)
+})
+
+test('health says whether a configured database actually answers', async () => {
+  const answers = createApp(async () => createMemoryStore())
+  const envWithUri = { ...env, MONGODB_URI: 'mongodb://127.0.0.1:27017' } as Env
+  const ok = await answers.request('https://app.example.test/api/health', {}, envWithUri)
+  expect(ok.status).toBe(200)
+  expect(await json(ok)).toEqual({ ok: true, mongo: true, connected: true })
+
+  const broken = createApp(async () => {
+    throw new Error('connection refused')
+  })
+  const down = await broken.request('https://app.example.test/api/health', {}, envWithUri)
+  expect(down.status).toBe(200)
+  expect(await json(down)).toEqual({ ok: true, mongo: true, connected: false })
 })
 
 test('writes pass behind a proxy that rewrites the host header', async () => {
@@ -289,4 +327,39 @@ test('writes pass behind a proxy that rewrites the host header', async () => {
     APP_ORIGIN: 'https://pokedex.netfamily.ca',
   })
   expect(foreign.status).toBe(403)
+})
+
+test('the session cookie is Secure only when the browser used https', async () => {
+  const { app } = makeApp()
+  const body = { email: 'cookie@example.com', password: 'cookie tester 1' }
+  const post = (url: string, headers: Record<string, string>) =>
+    app.request(
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      },
+      env,
+    )
+
+  // A plain-http LAN address while APP_ORIGIN is the public https site must still
+  // get a cookie the browser can store (Secure cookies are dropped over http).
+  // Its own caller address keeps it out of the earlier tests' signup throttle.
+  const lan = await post('http://192.168.8.111:3001/api/auth/register', {
+    Origin: 'http://192.168.8.111:3001',
+    'X-Forwarded-For': '198.51.100.7',
+  })
+  expect(lan.status).toBe(200)
+  expect(lan.headers.get('set-cookie')).not.toContain('Secure')
+
+  // Behind a TLS-terminating proxy the browser used https, so mark it Secure.
+  const proxied = await post('http://127.0.0.1:3001/api/auth/login', {
+    Origin: 'https://app.example.test',
+    'X-Forwarded-Proto': 'https',
+    'X-Forwarded-Host': 'app.example.test',
+    'X-Forwarded-For': '198.51.100.7',
+  })
+  expect(proxied.status).toBe(200)
+  expect(proxied.headers.get('set-cookie')).toContain('Secure')
 })

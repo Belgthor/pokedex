@@ -108,8 +108,12 @@ node scripts/build-catalog.mjs
 The app is a Cloudflare Worker (workerd), so it can run on your own machine next to your
 MongoDB and be exposed on your own domain.
 
-1. Copy `.dev.vars.example` to `.dev.vars` and set `MONGODB_URI` (for example
-   `mongodb://192.168.8.111:27017`) and `MONGODB_DB=catchclub`.
+1. Copy `.dev.vars.example` to `.dev.vars` and set `MONGODB_URI` and `MONGODB_DB=catchclub`.
+   Without authentication that is `mongodb://192.168.8.111:27017`; with it, percent-encode
+   the password and name the user's database, e.g.
+   `mongodb://homelab:YOUR_ENCODED_PASSWORD@192.168.8.111:27017/catchclub?authSource=admin`
+   (`@` becomes `%40`, `!` becomes `%21`). `curl http://localhost:3001/api/health` then
+   answers `"connected":true` once the app can really reach the server.
 2. `bun install && bun run start` builds the Worker and serves it on `0.0.0.0:3001` with
    workerd. The Worker runs on your network, so it can reach a private MongoDB. Open the
    site and create the first trainer account.
