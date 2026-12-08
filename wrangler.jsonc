@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "web-app",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-11-11",
+  "assets": {
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "single-page-application"
+  },
+  // MongoDB credentials come from .dev.vars locally and Sites secrets when
+  // deployed. The Worker connects with the native driver over TCP.
+  "compatibility_flags": ["nodejs_compat"]
+}
